@@ -4,7 +4,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>2GIS — база организаций</title>
+<title>2GIS Database</title>
 <style>
 * { box-sizing: border-box; }
 body {
@@ -32,6 +32,7 @@ input, select, button {
 input { min-width: 230px; }
 button { cursor: pointer; }
 button:hover { background: #30333c; }
+button:disabled { opacity: .4; cursor: default; }
 .stats {
   display: flex;
   gap: 15px;
@@ -64,16 +65,11 @@ th, td {
   text-align: left;
   border-bottom: 1px solid #292b32;
 }
-th {
-  background: #1c1e24;
-  color: #aeb1bb;
-  position: sticky;
-  top: 0;
-}
+th { background: #1c1e24; color: #aeb1bb; }
 tr:hover td { background: #1b1d23; }
-a { color: #83aaff; }
+a { color: #83aaff; text-decoration: none; }
+a:hover { text-decoration: underline; }
 .name { font-weight: bold; }
-.small { font-size: 12px; color: #92949d; }
 .pagination {
   display: flex;
   align-items: center;
@@ -143,13 +139,39 @@ function contacts(org) {
 
 function getContact(org, type) {
   const c = contacts(org).find(x => x.type === type);
-  return c ? (c.text || c.value || c.url || "") : "";
+  if (!c) return "";
+
+  if (type === "website") {
+    return c.url || c.value || c.text || "";
+  }
+
+  return c.text || c.value || c.url || "";
+}
+
+function safeUrl(value) {
+  if (!value) return "";
+  let url = String(value).trim();
+
+  if (!/^https?:\/\//i.test(url)) {
+    url = "https://" + url;
+  }
+
+  try {
+    const parsed = new URL(url);
+    if (!["http:", "https:"].includes(parsed.protocol)) return "";
+    return parsed.href;
+  } catch {
+    return "";
+  }
 }
 
 function escapeHTML(value) {
   return String(value ?? "").replace(/[&<>"']/g, c => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;",
-    '"': "&quot;", "'": "&#39;"
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
   })[c]);
 }
 
@@ -169,31 +191,36 @@ function render() {
     const matchesFilter =
       filter === "all" ||
       (filter === "phone" && phone) ||
-      (filter === "site" && site) ||
-      (filter === "no-site" && !site) ||
+      (filter === "site" && safeUrl(site)) ||
+      (filter === "no-site" && !safeUrl(site)) ||
       (filter === "email" && email);
 
     return matchesSearch && matchesFilter;
   });
 
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  currentPage = Math.min(currentPage, pages);
+  currentPage = Math.min(Math.max(1, currentPage), pages);
 
   const start = (currentPage - 1) * pageSize;
   const visible = filtered.slice(start, start + pageSize);
 
   document.getElementById("rows").innerHTML = visible.map(org => {
     const phone = getContact(org, "phone");
-    const site = getContact(org, "website");
+    const site = safeUrl(getContact(org, "website"));
     const email = getContact(org, "email");
-    const rating = org.reviews?.org_rating ?? org.reviews?.general_rating ?? "—";
+    const rating = org.reviews?.org_rating ??
+                   org.reviews?.general_rating ?? "—";
 
     return `<tr>
       <td class="name">${escapeHTML(org.name)}</td>
       <td>${escapeHTML(org.address_name || "—")}</td>
-      <td>${phone ? `<button onclick="copyText('${escapeHTML(phone).replace(/'/g, "\\'")}')">${escapeHTML(phone)}</button>` : "—"}</td>
-      <td>${site ? `<a href="${escapeHTML(site)}" target="_blank" rel="noopener">Открыть</a>` : "—"}</td>
-      <td>${email ? escapeHTML(email) : "—"}</td>
+      <td>${phone
+        ? `<button class="copy-phone" data-phone="${escapeHTML(phone)}">${escapeHTML(phone)}</button>`
+        : "—"}</td>
+      <td>${site
+        ? `<a href="${escapeHTML(site)}" target="_blank" rel="noopener noreferrer">Открыть сайт ↗</a>`
+        : "—"}</td>
+      <td>${escapeHTML(email || "—")}</td>
       <td>${escapeHTML(rating)}</td>
     </tr>`;
   }).join("");
@@ -205,9 +232,19 @@ function render() {
   document.getElementById("next").disabled = currentPage >= pages;
 }
 
-function copyText(text) {
-  navigator.clipboard.writeText(text);
-}
+document.getElementById("rows").addEventListener("click", async e => {
+  const button = e.target.closest(".copy-phone");
+  if (!button) return;
+
+  try {
+    await navigator.clipboard.writeText(button.dataset.phone);
+    const oldText = button.textContent;
+    button.textContent = "Скопировано ✓";
+    setTimeout(() => button.textContent = oldText, 1200);
+  } catch {
+    button.textContent = "Не скопировано";
+  }
+});
 
 document.getElementById("file").addEventListener("change", async e => {
   const file = e.target.files[0];
@@ -215,13 +252,15 @@ document.getElementById("file").addEventListener("change", async e => {
 
   try {
     data = JSON.parse(await file.text());
-    if (!Array.isArray(data)) throw new Error("JSON должен содержать массив организаций");
+    if (!Array.isArray(data)) {
+      throw new Error("JSON должен содержать массив организаций");
+    }
 
     document.getElementById("total").textContent = data.length;
     document.getElementById("phones").textContent =
       data.filter(x => getContact(x, "phone")).length;
     document.getElementById("sites").textContent =
-      data.filter(x => getContact(x, "website")).length;
+      data.filter(x => safeUrl(getContact(x, "website"))).length;
     document.getElementById("emails").textContent =
       data.filter(x => getContact(x, "email")).length;
 
