@@ -1,0 +1,260 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>2GIS — база организаций</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 30px;
+  background: #101114;
+  color: #eee;
+  font-family: Arial, sans-serif;
+}
+h1 { margin-bottom: 8px; }
+.muted { color: #92949d; }
+.top {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 25px 0;
+}
+input, select, button {
+  background: #1c1e24;
+  color: white;
+  border: 1px solid #343640;
+  padding: 12px;
+  border-radius: 8px;
+}
+input { min-width: 230px; }
+button { cursor: pointer; }
+button:hover { background: #30333c; }
+.stats {
+  display: flex;
+  gap: 15px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+.stat {
+  background: #1c1e24;
+  padding: 18px;
+  border-radius: 10px;
+  min-width: 160px;
+}
+.stat strong {
+  display: block;
+  font-size: 25px;
+  margin-top: 8px;
+}
+.table-wrap {
+  overflow-x: auto;
+  border: 1px solid #30323a;
+  border-radius: 10px;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 850px;
+}
+th, td {
+  padding: 13px;
+  text-align: left;
+  border-bottom: 1px solid #292b32;
+}
+th {
+  background: #1c1e24;
+  color: #aeb1bb;
+  position: sticky;
+  top: 0;
+}
+tr:hover td { background: #1b1d23; }
+a { color: #83aaff; }
+.name { font-weight: bold; }
+.small { font-size: 12px; color: #92949d; }
+.pagination {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 20px;
+}
+</style>
+</head>
+<body>
+
+<h1>2GIS Database</h1>
+<div class="muted">Локальный просмотр организаций</div>
+
+<div class="top">
+  <input type="file" id="file" accept=".json">
+  <input id="search" placeholder="Поиск компании...">
+  <select id="filter">
+    <option value="all">Все организации</option>
+    <option value="phone">С телефоном</option>
+    <option value="site">С сайтом</option>
+    <option value="no-site">Без сайта</option>
+    <option value="email">С email</option>
+  </select>
+</div>
+
+<div class="stats">
+  <div class="stat">Всего компаний<strong id="total">0</strong></div>
+  <div class="stat">С телефонами<strong id="phones">0</strong></div>
+  <div class="stat">С сайтами<strong id="sites">0</strong></div>
+  <div class="stat">С email<strong id="emails">0</strong></div>
+</div>
+
+<div class="muted" id="status">Загрузи organizations JSON-файл</div>
+
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Компания</th>
+<th>Адрес</th>
+<th>Телефон</th>
+<th>Сайт</th>
+<th>Email</th>
+<th>Рейтинг</th>
+</tr>
+</thead>
+<tbody id="rows"></tbody>
+</table>
+</div>
+
+<div class="pagination">
+<button id="prev">← Назад</button>
+<span id="page">Страница 1</span>
+<button id="next">Вперёд →</button>
+</div>
+
+<script>
+let data = [];
+let filtered = [];
+let currentPage = 1;
+const pageSize = 30;
+
+function contacts(org) {
+  return (org.contact_groups || [])
+    .flatMap(g => g.contacts || []);
+}
+
+function getContact(org, type) {
+  const c = contacts(org).find(x => x.type === type);
+  return c ? (c.text || c.value || c.url || "") : "";
+}
+
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;",
+    '"': "&quot;", "'": "&#39;"
+  })[c]);
+}
+
+function render() {
+  const query = document.getElementById("search").value.toLowerCase();
+  const filter = document.getElementById("filter").value;
+
+  filtered = data.filter(org => {
+    const phone = getContact(org, "phone");
+    const site = getContact(org, "website");
+    const email = getContact(org, "email");
+
+    const matchesSearch =
+      (org.name || "").toLowerCase().includes(query) ||
+      (org.address_name || "").toLowerCase().includes(query);
+
+    const matchesFilter =
+      filter === "all" ||
+      (filter === "phone" && phone) ||
+      (filter === "site" && site) ||
+      (filter === "no-site" && !site) ||
+      (filter === "email" && email);
+
+    return matchesSearch && matchesFilter;
+  });
+
+  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  currentPage = Math.min(currentPage, pages);
+
+  const start = (currentPage - 1) * pageSize;
+  const visible = filtered.slice(start, start + pageSize);
+
+  document.getElementById("rows").innerHTML = visible.map(org => {
+    const phone = getContact(org, "phone");
+    const site = getContact(org, "website");
+    const email = getContact(org, "email");
+    const rating = org.reviews?.org_rating ?? org.reviews?.general_rating ?? "—";
+
+    return `<tr>
+      <td class="name">${escapeHTML(org.name)}</td>
+      <td>${escapeHTML(org.address_name || "—")}</td>
+      <td>${phone ? `<button onclick="copyText('${escapeHTML(phone).replace(/'/g, "\\'")}')">${escapeHTML(phone)}</button>` : "—"}</td>
+      <td>${site ? `<a href="${escapeHTML(site)}" target="_blank" rel="noopener">Открыть</a>` : "—"}</td>
+      <td>${email ? escapeHTML(email) : "—"}</td>
+      <td>${escapeHTML(rating)}</td>
+    </tr>`;
+  }).join("");
+
+  document.getElementById("page").textContent =
+    `Страница ${currentPage} из ${pages} · Найдено: ${filtered.length}`;
+
+  document.getElementById("prev").disabled = currentPage <= 1;
+  document.getElementById("next").disabled = currentPage >= pages;
+}
+
+function copyText(text) {
+  navigator.clipboard.writeText(text);
+}
+
+document.getElementById("file").addEventListener("change", async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  try {
+    data = JSON.parse(await file.text());
+    if (!Array.isArray(data)) throw new Error("JSON должен содержать массив организаций");
+
+    document.getElementById("total").textContent = data.length;
+    document.getElementById("phones").textContent =
+      data.filter(x => getContact(x, "phone")).length;
+    document.getElementById("sites").textContent =
+      data.filter(x => getContact(x, "website")).length;
+    document.getElementById("emails").textContent =
+      data.filter(x => getContact(x, "email")).length;
+
+    document.getElementById("status").textContent =
+      `Загружен файл: ${file.name}`;
+
+    currentPage = 1;
+    render();
+  } catch (error) {
+    document.getElementById("status").textContent =
+      "Ошибка загрузки: " + error.message;
+  }
+});
+
+document.getElementById("search").addEventListener("input", () => {
+  currentPage = 1;
+  render();
+});
+
+document.getElementById("filter").addEventListener("change", () => {
+  currentPage = 1;
+  render();
+});
+
+document.getElementById("prev").addEventListener("click", () => {
+  currentPage--;
+  render();
+});
+
+document.getElementById("next").addEventListener("click", () => {
+  currentPage++;
+  render();
+});
+</script>
+</body>
+</html>
